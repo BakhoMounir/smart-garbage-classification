@@ -1,0 +1,4 @@
+Regime,Epochs Run,Final Train Acc (%),Final Val Acc (%),Train-Val Gap (%),Final Train Loss,Final Val Loss
+Underfitting (High Bias),25,45.57,45.07,0.5,1.5852,1.5863
+Overfitting (High Variance),35,100.0,89.6,10.4,0.0,0.4724
+Appropriate Fitting (Regularized),16,99.9,91.73,8.17,0.0731,0.2549

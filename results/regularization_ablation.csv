@@ -1,0 +1,5 @@
+Configuration,Epochs Run,Final Train Acc (%),Final Val Acc (%),Best Val Acc (%),Test Acc (%),Gen. Gap (Train-Val %),Min Val Loss
+Baseline (No Reg),35,100.0,92.27,92.8,93.6,7.73,0.202
+Dropout Only (0.4/0.3),35,99.5,92.53,93.6,93.87,6.97,0.2072
+Early Stopping Only,11,100.0,92.53,92.8,93.33,7.47,0.202
+Full Reg (BN+Drop+ES),16,99.93,92.27,93.33,93.6,7.67,0.1702

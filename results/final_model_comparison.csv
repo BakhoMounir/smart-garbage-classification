@@ -1,0 +1,5 @@
+Model,Test Accuracy (%),Precision (%),Recall (%),Weighted F1 (%),Macro AUC,Trainable Params,Total Params,Avg Inference (ms/img)
+CNN from Scratch,82.13,83.77,82.13,81.97,0.9782,489477,491205,11.84
+MobileNetV2 (TL),94.67,94.64,94.67,94.62,0.9962,1888645,2620997,49.03
+EfficientNetV2B0 (TL),94.4,94.44,94.4,94.4,0.9961,1749605,6282325,55.08
+ConvNeXtTiny (TL),94.93,95.06,94.93,94.95,0.997,14482181,28052069,26.67

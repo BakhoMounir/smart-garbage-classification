@@ -1,0 +1,23 @@
+# Virtual environments & Python caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# Raw / split dataset images (see data/dataset_link.txt & README.md)
+data/filtered_dataset/
+
+# Submission archives
+*.zip
+
+# Editor / Office lock & temp files
+.~lock.*
+.DS_Store
+Thumbs.db
+
+# Oversized model binary (>100 MB GitHub file limit; attached to GitHub Release v1.0)
+model/convnext_tiny_best.keras
+
+# Duplicate draft report (use Smart Garbage Classification — Final Technical Report.pdf)
+technical_reports/Smart_Garbage_Classification_Report.pdf

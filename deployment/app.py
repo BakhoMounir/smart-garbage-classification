@@ -218,20 +218,26 @@ CLASS_TIPS = {
 # ============================================================
 
 @st.cache_resource
-def load_cnn_model():
-    try:
-        model = load_model("cnn_scratch_best.keras")
-        return model
-    except Exception as e:
-        return None
+def load_keras_by_name(filename: str):
+    for candidate in [f"../model/{filename}", f"model/{filename}", filename]:
+        if os.path.exists(candidate):
+            try:
+                return load_model(candidate, compile=False)
+            except Exception:
+                continue
+    return None
 
-@st.cache_resource
+def load_cnn_model():
+    return load_keras_by_name("cnn_scratch_best.keras")
+
 def load_tl_model():
-    try:
-        model = load_model("transfer_model_final.keras")
-        return model
-    except Exception as e:
-        return None
+    return load_keras_by_name("transfer_model_final.keras")
+
+def load_eff_model():
+    return load_keras_by_name("efficientnetv2b0_best.keras")
+
+def load_cnx_model():
+    return load_keras_by_name("convnext_tiny_best.keras")
 
 # ============================================================
 # PREDICTION FUNCTION
@@ -240,22 +246,32 @@ def load_tl_model():
 def predict(model, image, model_type):
     """
     Preprocess image and run prediction.
-    model_type: 'cnn' or 'tl'
+    model_type: 'cnn', 'tl', 'eff', 'cnx', or 'ens'
     Returns: predicted class, confidence, all probabilities
     """
     img = image.resize(IMG_SIZE)
-    img_array = np.array(img.convert('RGB')).astype(np.float32)
+    base_rgb = np.array(img.convert('RGB')).astype(np.float32)
 
-    if model_type == 'tl':
-        img_array = preprocess_input(img_array)          # [-1, 1] for MobileNetV2
+    if model_type == 'ens':
+        # 3-TL Soft-Voting Ensemble + Horizontal-Flip TTA (97.87% Test Acc)
+        m_cnx, m_mob, m_eff = model
+        flip_rgb = base_rgb[:, ::-1, :].copy()
+        batch_raw = np.stack([base_rgb, flip_rgb], axis=0)
+        batch_mob = preprocess_input(batch_raw.copy())
+        p_cnx = m_cnx.predict(batch_raw, verbose=0).mean(axis=0)
+        p_mob = m_mob.predict(batch_mob, verbose=0).mean(axis=0)
+        p_eff = m_eff.predict(batch_raw, verbose=0).mean(axis=0)
+        probs = (p_cnx + p_mob + p_eff) / 3.0
     else:
-        img_array = img_array / 255.0                    # [0, 1] for CNN scratch
+        img_array = base_rgb.copy()
+        if model_type == 'tl':
+            img_array = preprocess_input(img_array)
+        elif model_type == 'cnn':
+            img_array = img_array / 255.0
+        img_array = np.expand_dims(img_array, axis=0)
+        probs = model.predict(img_array, verbose=0)[0]
 
-    img_array = np.expand_dims(img_array, axis=0)        # add batch dim
-
-    probs = model.predict(img_array, verbose=0)[0]
     pred_idx = np.argmax(probs)
-
     return CLASSES[pred_idx], float(probs[pred_idx]), probs
 
 # ============================================================
@@ -299,7 +315,13 @@ with st.sidebar:
     st.markdown('<p class="section-title">Select Model</p>', unsafe_allow_html=True)
     model_choice = st.radio(
         "Select Model",
-        options=["Transfer Learning (92%)", "CNN from Scratch (81%)"],
+        options=[
+            "3-TL Ensemble + TTA (97.87% ★)",
+            "ConvNeXtTiny (94.93%)",
+            "MobileNetV2 (94.67%)",
+            "EfficientNetV2B0 (94.40%)",
+            "CNN from Scratch (82.13%)",
+        ],
         index=0,
         label_visibility="collapsed"
     )
@@ -311,13 +333,44 @@ with st.sidebar:
 
     st.markdown("---")
     st.markdown('<p class="section-title">Model Info</p>', unsafe_allow_html=True)
-    if "Transfer" in model_choice:
+    if "Ensemble" in model_choice:
+        st.markdown("""
+        <div class="metric-card">
+            <div style="color:#4ade80;font-family:monospace;font-size:0.8rem;">3-TL Ensemble + TTA ★</div>
+            <div style="color:#9ca3af;font-size:0.8rem;margin-top:4px;">ConvNeXt + MobileNet + EffNet</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Test Acc: 97.87% (8 err/375)</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Macro AUC: 0.9977</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Clothes & Paper: 100.0%</div>
+        </div>
+        """, unsafe_allow_html=True)
+    elif "ConvNeXt" in model_choice:
+        st.markdown("""
+        <div class="metric-card">
+            <div style="color:#4ade80;font-family:monospace;font-size:0.8rem;">ConvNeXtTiny ★</div>
+            <div style="color:#9ca3af;font-size:0.8rem;margin-top:4px;">ViT-inspired pure CNN</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Test Acc: 94.93%</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Macro AUC: 0.9970</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">GPU Train: 2.9 min</div>
+        </div>
+        """, unsafe_allow_html=True)
+    elif "EfficientNet" in model_choice:
+        st.markdown("""
+        <div class="metric-card">
+            <div style="color:#4ade80;font-family:monospace;font-size:0.8rem;">EfficientNetV2B0</div>
+            <div style="color:#9ca3af;font-size:0.8rem;margin-top:4px;">Compound-scaled MBConv</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Test Acc: 94.40%</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Macro AUC: 0.9961</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">GPU Train: 2.0 min</div>
+        </div>
+        """, unsafe_allow_html=True)
+    elif "MobileNet" in model_choice:
         st.markdown("""
         <div class="metric-card">
             <div style="color:#4ade80;font-family:monospace;font-size:0.8rem;">MobileNetV2</div>
             <div style="color:#9ca3af;font-size:0.8rem;margin-top:4px;">Backbone: ImageNet weights</div>
-            <div style="color:#9ca3af;font-size:0.8rem;">Accuracy: 92.00%</div>
-            <div style="color:#9ca3af;font-size:0.8rem;">Training: ~40 min</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Test Acc: 94.67%</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Macro AUC: 0.9962</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">GPU Train: 1.8 min</div>
         </div>
         """, unsafe_allow_html=True)
     else:
@@ -325,8 +378,9 @@ with st.sidebar:
         <div class="metric-card">
             <div style="color:#4ade80;font-family:monospace;font-size:0.8rem;">Custom CNN</div>
             <div style="color:#9ca3af;font-size:0.8rem;margin-top:4px;">4-block architecture</div>
-            <div style="color:#9ca3af;font-size:0.8rem;">Accuracy: 80.89%</div>
-            <div style="color:#9ca3af;font-size:0.8rem;">Training: ~69 min</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Test Acc: 82.13%</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">Macro AUC: 0.9782</div>
+            <div style="color:#9ca3af;font-size:0.8rem;">GPU Train: 3.2 min</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -356,7 +410,7 @@ with tab1:
 
         if uploaded_file:
             image = Image.open(uploaded_file)
-            st.image(image, caption="Uploaded Image", use_column_width=True)
+            st.image(image, caption="Uploaded Image", use_container_width=True)
 
     with col2:
         st.markdown('<p class="section-title">Prediction Result</p>', unsafe_allow_html=True)
@@ -364,7 +418,17 @@ with tab1:
         if uploaded_file:
             # Load the selected model
             with st.spinner("Loading model..."):
-                if "Transfer" in model_choice:
+                if "Ensemble" in model_choice:
+                    m1, m2, m3 = load_cnx_model(), load_tl_model(), load_eff_model()
+                    model = (m1, m2, m3) if all([m1, m2, m3]) else None
+                    mtype = 'ens'
+                elif "ConvNeXt" in model_choice:
+                    model = load_cnx_model()
+                    mtype = 'cnx'
+                elif "EfficientNet" in model_choice:
+                    model = load_eff_model()
+                    mtype = 'eff'
+                elif "MobileNet" in model_choice:
                     model = load_tl_model()
                     mtype = 'tl'
                 else:
@@ -416,67 +480,84 @@ with tab1:
 # ============================================================
 
 with tab2:
-    st.markdown('<p class="section-title">Model Comparison</p>', unsafe_allow_html=True)
+    st.markdown('<p class="section-title">4-Model CUDA GPU Benchmark (Held-Out Test Set, n = 375 · GTX 1650)</p>', unsafe_allow_html=True)
 
     st.markdown("""
     <table class="comparison-table">
         <thead>
             <tr>
                 <th>Metric</th>
-                <th>CNN from Scratch</th>
-                <th>Transfer Learning (MobileNetV2)</th>
+                <th>CNN Scratch</th>
+                <th>EfficientNetV2B0</th>
+                <th>MobileNetV2</th>
+                <th>ConvNeXtTiny</th>
+                <th>3-TL Ensemble + TTA ★</th>
             </tr>
         </thead>
         <tbody>
             <tr>
                 <td>Test Accuracy</td>
-                <td>80.89%</td>
-                <td class="winner">92.00% ✓</td>
+                <td>82.13%</td>
+                <td>94.40%</td>
+                <td>94.67%</td>
+                <td>94.93%</td>
+                <td class="winner">97.87% ✓</td>
             </tr>
             <tr>
-                <td>Precision</td>
-                <td>0.8125</td>
-                <td class="winner">0.9202 ✓</td>
+                <td>Weighted F1-Score</td>
+                <td>81.97%</td>
+                <td>94.40%</td>
+                <td>94.62%</td>
+                <td>94.95%</td>
+                <td class="winner">97.85% ✓</td>
             </tr>
             <tr>
-                <td>Recall</td>
-                <td>0.8089</td>
-                <td class="winner">0.9200 ✓</td>
+                <td>Macro ROC-AUC (OvR)</td>
+                <td>0.9782</td>
+                <td>0.9961</td>
+                <td>0.9962</td>
+                <td>0.9970</td>
+                <td class="winner">0.9977 ✓</td>
             </tr>
             <tr>
-                <td>F1-Score</td>
-                <td>0.8084</td>
-                <td class="winner">0.9194 ✓</td>
+                <td>Test Errors (of 375)</td>
+                <td>67</td>
+                <td>21</td>
+                <td>20</td>
+                <td>19</td>
+                <td class="winner">8 ✓</td>
             </tr>
             <tr>
-                <td>Final Train Accuracy</td>
-                <td>77.36%</td>
-                <td class="winner">88.03% ✓</td>
+                <td>Clothes / Paper Acc</td>
+                <td>86.7% / 97.3%</td>
+                <td>98.7% / 94.7%</td>
+                <td>100% / 96.0%</td>
+                <td>98.7% / 98.7%</td>
+                <td class="winner">100.0% / 100.0% ✓</td>
             </tr>
             <tr>
-                <td>Final Val Accuracy</td>
-                <td>80.44%</td>
-                <td class="winner">90.89% ✓</td>
+                <td>Metal / Plastic Acc</td>
+                <td>86.7% / 73.3%</td>
+                <td>94.7% / 94.7%</td>
+                <td>98.7% / 93.3%</td>
+                <td>93.3% / 94.7%</td>
+                <td class="winner">98.7% / 98.7% ✓</td>
             </tr>
             <tr>
-                <td>Training Time</td>
-                <td class="winner">~69 min ✓</td>
-                <td>~40 min</td>
+                <td>Glass Acc</td>
+                <td>66.7%</td>
+                <td>89.3%</td>
+                <td>85.3%</td>
+                <td>89.3%</td>
+                <td class="winner">92.0% ✓</td>
             </tr>
             <tr>
-                <td>Trainable Parameters</td>
-                <td class="winner">489,477 ✓</td>
-                <td>~2.3M (head only, Phase 1)</td>
-            </tr>
-            <tr>
-                <td>Architecture</td>
-                <td>4-block custom CNN</td>
-                <td>MobileNetV2 + custom head</td>
-            </tr>
-            <tr>
-                <td>Backbone</td>
-                <td>None (from scratch)</td>
-                <td>ImageNet pre-trained</td>
+                <td>Training Time (CUDA GPU)</td>
+                <td>3.2 min</td>
+                <td>2.0 min</td>
+                <td class="winner">1.8 min ✓</td>
+                <td>2.9 min</td>
+                <td>0 min (Soft Vote)</td>
             </tr>
         </tbody>
     </table>
@@ -484,18 +565,20 @@ with tab2:
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # ── Visual accuracy comparison chart ──────────────────
-    st.markdown('<p class="section-title">Visual Comparison</p>', unsafe_allow_html=True)
+    # ── Visual 4-model comparison charts ──────────────────
+    st.markdown('<p class="section-title">Visual Comparison (All Models Trained on CUDA GPU)</p>', unsafe_allow_html=True)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4.4))
     fig.patch.set_facecolor('#1a1d27')
 
-    metrics     = ['Accuracy', 'Precision', 'Recall', 'F1-Score']
-    cnn_scores  = [0.8089, 0.8125, 0.8089, 0.8084]
-    tl_scores   = [0.9200, 0.9202, 0.9200, 0.9194]
+    metrics     = ['Accuracy', 'Precision', 'Recall', 'F1-Score', 'Macro AUC']
+    cnn_scores  = [82.13, 83.77, 82.13, 81.97, 97.82]
+    eff_scores  = [94.40, 94.44, 94.40, 94.40, 99.61]
+    mob_scores  = [94.67, 94.64, 94.67, 94.62, 99.62]
+    cnx_scores  = [94.93, 95.06, 94.93, 94.95, 99.70]
 
     x = np.arange(len(metrics))
-    width = 0.35
+    width = 0.20
 
     for ax in axes:
         ax.set_facecolor('#1a1d27')
@@ -504,36 +587,41 @@ with tab2:
         ax.tick_params(colors='#9ca3af')
         ax.yaxis.label.set_color('#6b7280')
 
-    # Bar chart
-    bars1 = axes[0].bar(x - width/2, cnn_scores,  width, label='CNN Scratch',         color='#3b82f6', alpha=0.85)
-    bars2 = axes[0].bar(x + width/2, tl_scores,   width, label='Transfer Learning',   color='#4ade80', alpha=0.85)
-    axes[0].set_xticks(x)
-    axes[0].set_xticklabels(metrics, color='#9ca3af', fontsize=9)
-    axes[0].set_ylim(0.7, 1.0)
-    axes[0].set_title('Metrics Comparison', color='#e8eaf0', fontsize=11, fontweight='bold', pad=10)
-    axes[0].legend(facecolor='#1a1d27', edgecolor='#2d3142',
-                   labelcolor='#9ca3af', fontsize=8)
-    for bar in bars1:
-        axes[0].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.003,
-                     f'{bar.get_height():.2f}', ha='center', va='bottom',
-                     color='#9ca3af', fontsize=7)
-    for bar in bars2:
-        axes[0].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.003,
-                     f'{bar.get_height():.2f}', ha='center', va='bottom',
-                     color='#9ca3af', fontsize=7)
+    series = [
+        ('CNN Scratch',      cnn_scores, '#3b82f6'),
+        ('EfficientNetV2B0', eff_scores, '#a855f7'),
+        ('MobileNetV2',      mob_scores, '#f59e0b'),
+        ('ConvNeXtTiny ★',   cnx_scores, '#4ade80'),
+    ]
+    for idx, (lbl, vals, col) in enumerate(series):
+        offset = (idx - 1.5) * width
+        bars = axes[0].bar(x + offset, vals, width, label=lbl, color=col, alpha=0.88)
+        for bar in bars:
+            axes[0].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.4,
+                         f'{bar.get_height():.1f}', ha='center', va='bottom',
+                         color='#c9cdd8', fontsize=6.5)
 
-    # Training time comparison
-    models_names = ['CNN\nScratch', 'Transfer\nLearning']
-    times        = [69.0, 40.3]
-    bar_colors   = ['#3b82f6', '#4ade80']
-    tb = axes[1].bar(models_names, times, color=bar_colors, alpha=0.85, width=0.4)
-    axes[1].set_title('Training Time (minutes)', color='#e8eaf0', fontsize=11, fontweight='bold', pad=10)
+    axes[0].set_xticks(x)
+    axes[0].set_xticklabels(metrics, color='#9ca3af', fontsize=8.5)
+    axes[0].set_ylim(75, 105)
+    axes[0].set_ylabel('Score (%)', color='#6b7280', fontsize=9)
+    axes[0].set_title('Test Metrics Comparison (4 CUDA GPU Models)', color='#e8eaf0', fontsize=11, fontweight='bold', pad=10)
+    axes[0].legend(facecolor='#1a1d27', edgecolor='#2d3142',
+                   labelcolor='#9ca3af', fontsize=7.5, ncol=2, loc='lower right')
+
+    # Training time comparison (all on GTX 1650 CUDA GPU)
+    models_names = ['CNN\nScratch', 'EfficientNetV2\nB0', 'MobileNetV2', 'ConvNeXtTiny']
+    times        = [3.2, 2.0, 1.8, 2.9]
+    bar_colors   = ['#3b82f6', '#a855f7', '#f59e0b', '#4ade80']
+    tb = axes[1].bar(models_names, times, color=bar_colors, alpha=0.88, width=0.48)
+    axes[1].set_title('CUDA GPU Training Time (GTX 1650, minutes)', color='#e8eaf0', fontsize=11, fontweight='bold', pad=10)
     axes[1].set_ylabel('Minutes', color='#6b7280', fontsize=9)
+    axes[1].set_ylim(0, 4.0)
     for bar, val in zip(tb, times):
-        axes[1].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.5,
+        axes[1].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.08,
                      f'{val} min', ha='center', va='bottom',
-                     color='#e8eaf0', fontsize=9, fontfamily='monospace')
-    axes[1].tick_params(colors='#9ca3af')
+                     color='#e8eaf0', fontsize=8.5, fontfamily='monospace')
+    axes[1].tick_params(colors='#9ca3af', labelsize=8.5)
 
     plt.tight_layout()
     st.pyplot(fig)
