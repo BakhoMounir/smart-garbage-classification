@@ -264,17 +264,5 @@ Open `http://localhost:8501` to upload any waste image, switch between the **3-T
 
 ---
 
-## 👥 Team Members & Individual Contributions
-
-| Team Member | Individual Contributions |
-|---|---|
-| **Bakhom Hany** | CUDA 12 GPU pipeline setup, unified notebook integration, MobileNetV2 / EfficientNetV2B0 / ConvNeXtTiny fine-tuning, Soft-Voting Ensemble + TTA, GD comparison, and Streamlit web app. |
-| **Wael Salah** | Custom 4-block CNN architecture & hyperparameter tuning, 5-Fold Stratified Cross-Validation, ROC/AUC & Confusion Matrix evaluation, and error analysis. |
-| **Salma Ahmed** | Dataset sourcing, integrity validation & 80/10/10 stratified balancing, Exploratory Data Analysis (EDA), image quality assessment, and histogram enhancement. |
-| **Malak Mohamed** | Data preprocessing & augmentation pipeline, Dimensionality Reduction (PCA explained variance, compression study, 2D PCA & t-SNE), and technical report drafting. |
-| **Nada Gamal** | Underfitting/Overfitting/Appropriate Fitting learning-curve experiments, Regularization ablation (Dropout, BatchNorm, Early Stopping), Elsewedy presentation design, and documentation. |
-
----
-
 ## 📜 License
 Developed for academic and educational purposes at **Elsewedy University of Technology — Polytechnic of Egypt**.
