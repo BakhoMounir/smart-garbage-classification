@@ -1,7 +1,8 @@
 # ============================================================
 # SMART GARBAGE CLASSIFICATION — Streamlit Deployment
-# Web Application for Real-Time Image Classification
-# Models: CNN from Scratch & Transfer Learning (MobileNetV2)
+# Elsewedy University of Technology · Neural Networks & Deep Learning
+# Models: 3-TL Ensemble + Flip TTA (97.87%), ConvNeXtTiny, MobileNetV2,
+#         EfficientNetV2B0 & Custom 4-Block CNN (All CUDA GPU Trained)
 # ============================================================
 
 import streamlit as st
@@ -12,6 +13,7 @@ from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
 from PIL import Image
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from pathlib import Path
 import os
 import time
 
@@ -217,12 +219,15 @@ CLASS_TIPS = {
 # MODEL LOADING — cached so it only loads once
 # ============================================================
 
+APP_DIR = Path(__file__).resolve().parent
+MODEL_DIR = APP_DIR.parent / "model"
+
 @st.cache_resource
 def load_keras_by_name(filename: str):
-    for candidate in [f"../model/{filename}", f"model/{filename}", filename]:
-        if os.path.exists(candidate):
+    for candidate in [MODEL_DIR / filename, APP_DIR / filename, Path("model") / filename, Path(filename)]:
+        if candidate.exists():
             try:
-                return load_model(candidate, compile=False)
+                return load_model(str(candidate), compile=False)
             except Exception:
                 continue
     return None
@@ -253,15 +258,15 @@ def predict(model, image, model_type):
     base_rgb = np.array(img.convert('RGB')).astype(np.float32)
 
     if model_type == 'ens':
-        # 3-TL Soft-Voting Ensemble + Horizontal-Flip TTA (97.87% Test Acc)
-        m_cnx, m_mob, m_eff = model
+        # Soft-Voting Ensemble + Horizontal-Flip TTA (3-TL = 97.87% Test Acc; falls back to available TL models)
         flip_rgb = base_rgb[:, ::-1, :].copy()
         batch_raw = np.stack([base_rgb, flip_rgb], axis=0)
         batch_mob = preprocess_input(batch_raw.copy())
-        p_cnx = m_cnx.predict(batch_raw, verbose=0).mean(axis=0)
-        p_mob = m_mob.predict(batch_mob, verbose=0).mean(axis=0)
-        p_eff = m_eff.predict(batch_raw, verbose=0).mean(axis=0)
-        probs = (p_cnx + p_mob + p_eff) / 3.0
+        preds = []
+        for kind, m in model:
+            inp = batch_mob if kind == 'tl' else batch_raw
+            preds.append(m.predict(inp, verbose=0).mean(axis=0))
+        probs = np.mean(preds, axis=0)
     else:
         img_array = base_rgb.copy()
         if model_type == 'tl':
@@ -417,10 +422,23 @@ with tab1:
 
         if uploaded_file:
             # Load the selected model
+            ensemble_note = None
             with st.spinner("Loading model..."):
                 if "Ensemble" in model_choice:
-                    m1, m2, m3 = load_cnx_model(), load_tl_model(), load_eff_model()
-                    model = (m1, m2, m3) if all([m1, m2, m3]) else None
+                    tl_models = [
+                        (k, fn()) for k, fn in [
+                            ('cnx', load_cnx_model),
+                            ('tl', load_tl_model),
+                            ('eff', load_eff_model),
+                        ]
+                    ]
+                    available = [(k, m) for k, m in tl_models if m is not None]
+                    model = available if len(available) >= 2 else None
+                    if available and len(available) < 3:
+                        ensemble_note = (
+                            f"Running {len(available)}-TL Ensemble + Flip TTA "
+                            "(place `convnext_tiny_best.keras` in `model/` for the full 3-TL 97.87% Ensemble)."
+                        )
                     mtype = 'ens'
                 elif "ConvNeXt" in model_choice:
                     model = load_cnx_model()
@@ -436,8 +454,10 @@ with tab1:
                     mtype = 'cnn'
 
             if model is None:
-                st.error("⚠️ Model file not found. Make sure the .keras files are in the same folder as app.py")
+                st.error("⚠️ Model file not found. Make sure the trained `.keras` files are in `model/` (e.g., `../model/`).")
             else:
+                if ensemble_note:
+                    st.caption(f"ℹ️ {ensemble_note}")
                 with st.spinner("Classifying..."):
                     start = time.time()
                     pred_class, confidence, probs = predict(model, image, mtype)
@@ -571,14 +591,15 @@ with tab2:
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.4))
     fig.patch.set_facecolor('#1a1d27')
 
-    metrics     = ['Accuracy', 'Precision', 'Recall', 'F1-Score', 'Macro AUC']
-    cnn_scores  = [82.13, 83.77, 82.13, 81.97, 97.82]
-    eff_scores  = [94.40, 94.44, 94.40, 94.40, 99.61]
-    mob_scores  = [94.67, 94.64, 94.67, 94.62, 99.62]
-    cnx_scores  = [94.93, 95.06, 94.93, 94.95, 99.70]
+    metrics     = ['Accuracy', 'Weighted F1', 'Macro AUC']
+    cnn_scores  = [82.13, 81.97, 97.82]
+    eff_scores  = [94.40, 94.40, 99.61]
+    mob_scores  = [94.67, 94.62, 99.62]
+    cnx_scores  = [94.93, 94.95, 99.70]
+    ens_scores  = [97.87, 97.85, 99.77]
 
     x = np.arange(len(metrics))
-    width = 0.20
+    width = 0.16
 
     for ax in axes:
         ax.set_facecolor('#1a1d27')
@@ -591,11 +612,12 @@ with tab2:
         ('CNN Scratch',      cnn_scores, '#3b82f6'),
         ('EfficientNetV2B0', eff_scores, '#a855f7'),
         ('MobileNetV2',      mob_scores, '#f59e0b'),
-        ('ConvNeXtTiny ★',   cnx_scores, '#4ade80'),
+        ('ConvNeXtTiny',     cnx_scores, '#14b8a6'),
+        ('3-TL + TTA ★',     ens_scores, '#4ade80'),
     ]
     for idx, (lbl, vals, col) in enumerate(series):
-        offset = (idx - 1.5) * width
-        bars = axes[0].bar(x + offset, vals, width, label=lbl, color=col, alpha=0.88)
+        offset = (idx - 2.0) * width
+        bars = axes[0].bar(x + offset, vals, width, label=lbl, color=col, alpha=0.90)
         for bar in bars:
             axes[0].text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.4,
                          f'{bar.get_height():.1f}', ha='center', va='bottom',
@@ -605,9 +627,9 @@ with tab2:
     axes[0].set_xticklabels(metrics, color='#9ca3af', fontsize=8.5)
     axes[0].set_ylim(75, 105)
     axes[0].set_ylabel('Score (%)', color='#6b7280', fontsize=9)
-    axes[0].set_title('Test Metrics Comparison (4 CUDA GPU Models)', color='#e8eaf0', fontsize=11, fontweight='bold', pad=10)
+    axes[0].set_title('Test Metrics Comparison (4 CUDA Models + Ensemble)', color='#e8eaf0', fontsize=10.5, fontweight='bold', pad=10)
     axes[0].legend(facecolor='#1a1d27', edgecolor='#2d3142',
-                   labelcolor='#9ca3af', fontsize=7.5, ncol=2, loc='lower right')
+                   labelcolor='#9ca3af', fontsize=7.2, ncol=2, loc='lower right')
 
     # Training time comparison (all on GTX 1650 CUDA GPU)
     models_names = ['CNN\nScratch', 'EfficientNetV2\nB0', 'MobileNetV2', 'ConvNeXtTiny']
@@ -687,8 +709,8 @@ with tab3:
 
 st.markdown("---")
 st.markdown("""
-<div style="text-align:center;color:#2d3142;font-family:monospace;font-size:0.75rem;padding:1rem;">
-    Smart Garbage Classification · Computer Vision & Image Processing Final Project<br>
-    Models: CNN from Scratch · Transfer Learning (MobileNetV2) · Built with Streamlit
+<div style="text-align:center;color:#6b7280;font-family:monospace;font-size:0.75rem;padding:1rem;">
+    Smart Garbage Classification · Elsewedy University of Technology · Neural Networks & Deep Learning<br>
+    Models: 3-TL Ensemble + Flip TTA (97.87%) · ConvNeXtTiny · MobileNetV2 · EfficientNetV2B0 · Custom CNN · Built with Streamlit
 </div>
 """, unsafe_allow_html=True)
